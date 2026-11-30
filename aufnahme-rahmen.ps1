@@ -4,7 +4,8 @@
 # Beschriftete Bedienleiste neben dem Rahmen (nie im Video), jede Zeile mit sichtbarem Tastenkürzel: Format,
 # Aufnehmen mit laufender Zeit, Zoom, Stift/Rahmen/Pfeil in frei wählbarer Farbe, Löschen, Maus hervorheben, Einrasten, dazu Mikro, PC-Ton,
 # Kamera, 60 Bilder/s, Sparsam und Abdunkeln als Schalter. Außerhalb des Rahmens abgedunkelt, 3-2-1 vor der
-# Aufnahme, nach dem Stopp eine Vorschau-Karte mit Standbild, Notiz, Behalten oder Wegwerfen.
+# Aufnahme, nach dem Stopp eine Vorschau-Karte: Video abspielen, vorne/hinten kürzen, Notiz, Behalten oder Wegwerfen.
+# Zensieren (Alt+V): Kasten über Privates ziehen, er wird im fertigen Video verpixelt (die Rohaufnahme bleibt unzensiert).
 # Zeichnungen und Maus-Kreis sind echte Fenster über dem Bild und landen im Video. Der Zoom wird nach dem Stopp
 # aus den mitgeschriebenen Mauspunkten ins Video gerechnet (ffmpeg).
 # Gefilmt wird der ganze Bildschirm, unter dem der Rahmen steht; der Weg des Rahmens wird mitgeschrieben und nach dem
@@ -23,6 +24,8 @@ param(
   [switch]$ProbeZeichnen, [switch]$ProbeZoom, [switch]$ProbeMaus,   # Probelauf: Testfiguren, Zoom, Maus-Kreis
   [switch]$ProbeVerschieben,                     # Probelauf: Rahmen während der Aufnahme verschieben
   [switch]$ProbeEinrasten,                       # Probelauf: vor der Aufnahme auf das Fenster unter der Maus einrasten
+  [switch]$ProbeZensur,                          # Probelauf: Zensur-Kasten mitten im Rahmen (wird im Video verpixelt)
+  [string]$ProbeKuerzen = '',                    # mit -ProbeKarte: "von,bis" in Sekunden setzen, dann kürzen und behalten
   [string]$Mikro = $null, [string]$KameraGeraet = $null,    # nur für Tests: überschreiben die gespeicherten Optionen
   [ValidateSet('', 'aus', 'rechts', 'links')][string]$Kamera = '',
   [int]$Fps = 0, [switch]$PcTon, [switch]$Sparsam,
@@ -105,13 +108,57 @@ public class Ebenenfenster : Form {
   protected void Zeigen(Bitmap b, int x, int y) { if (IsHandleCreated) W32.Zeige(Handle, b, x, y); }
 }
 
+// Zensur-Kasten: Bildschirmkoordinaten, An/Aus in Sekunden seit Aufnahmebeginn (Aus = -1: bis zum Ende).
+public class Zensur { public Rectangle R; public double An; public double Aus = -1; }
+// Anzeige der Zensur-Kästen: eigenes Fenster, das nie gefilmt wird (im Video wird stattdessen verpixelt).
+public class Zensuranzeige : Ebenenfenster { public void Bild(Bitmap b, int x, int y) { Zeigen(b, x, y); } }
+
 public class Figur { public int Art; public Color C = Color.FromArgb(255, 255, 122, 26); public List<Point> P = new List<Point>(); }
 
-// Zeichenebene genau über dem Aufnahmebereich: 1 = Stift, 2 = Rahmen, 3 = Pfeil.
+// Zeichenebene genau über dem Aufnahmebereich: 1 = Stift, 2 = Rahmen, 3 = Pfeil, 4 = Zensieren (Kasten wird nicht
+// gemalt, sondern nach dem Stopp im Video verpixelt; sichtbar nur in der nie gefilmten Zensuranzeige).
 public class Zeichenebene : Ebenenfenster {
   List<Figur> figuren = new List<Figur>(); Figur aktuell; int modus; Rectangle lage;
   public Color Farbe = Color.FromArgb(255, 255, 122, 26);
   public Zeichenebene() { Cursor = Cursors.Cross; }
+  public List<Zensur> Zensuren = new List<Zensur>(); public Zensuranzeige Anzeige; public System.Diagnostics.Stopwatch Uhr; public bool Laeuft;
+  double Jetzt() { return (Laeuft && Uhr != null) ? Uhr.Elapsed.TotalSeconds : 0; }
+  static Rectangle Kasten(Figur f) { Point a = f.P[0], b = f.P[f.P.Count - 1]; return Rectangle.FromLTRB(Math.Min(a.X, b.X), Math.Min(a.Y, b.Y), Math.Max(a.X, b.X), Math.Max(a.Y, b.Y)); }
+  public int ZensurAnzahl { get { int n = 0; foreach (Zensur z in Zensuren) if (z.Aus < 0) n++; return n; } }
+  // Aufnahme beginnt: Kästen, die schon stehen, gelten ab Sekunde 0
+  public void ZensurStart(System.Diagnostics.Stopwatch u) { Zensuren.RemoveAll(z => z.Aus >= 0); foreach (Zensur z in Zensuren) z.An = 0; Uhr = u; Laeuft = true; }
+  // Aufnahme endet: Liste "x;y;b;h;an;aus" je Zeile, danach bleiben nur die noch stehenden Kästen
+  public string ZensurStopp() {
+    System.Text.StringBuilder sb = new System.Text.StringBuilder();
+    foreach (Zensur z in Zensuren) sb.Append(string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0};{1};{2};{3};{4};{5}\n", z.R.X, z.R.Y, z.R.Width, z.R.Height, z.An, z.Aus));
+    Laeuft = false; Zensuren.RemoveAll(z => z.Aus >= 0); Malen(); return sb.ToString(); }
+  // Rechte Maus im Zensier-Modus: Kasten unter der Maus weg (sonst den zuletzt gezogenen)
+  public void ZensurWeg(Point p) {
+    Zensur w = null, letzter = null;
+    for (int i = Zensuren.Count - 1; i >= 0; i--) { Zensur z = Zensuren[i]; if (z.Aus >= 0) continue; if (letzter == null) letzter = z; if (w == null && z.R.Contains(p)) w = z; }
+    if (w == null) w = letzter; if (w == null) return;
+    if (Laeuft) w.Aus = Jetzt(); else Zensuren.Remove(w); Malen(); }
+  public void ZensurTest() { Zensur z = new Zensur(); z.R = new Rectangle(lage.X + lage.Width / 4, lage.Y + lage.Height * 2 / 5, lage.Width / 2, lage.Height / 6); z.An = Jetzt(); Zensuren.Add(z); Malen(); }
+  void ZensurMalen() {
+    if (Anzeige == null || !Anzeige.IsHandleCreated) return;
+    List<Rectangle> rs = new List<Rectangle>();
+    foreach (Zensur z in Zensuren) if (z.Aus < 0) rs.Add(new Rectangle(z.R.X - lage.X, z.R.Y - lage.Y, z.R.Width, z.R.Height));
+    if (aktuell != null && aktuell.Art == 4) rs.Add(Kasten(aktuell));
+    using (Bitmap b = new Bitmap(lage.Width, lage.Height, PixelFormat.Format32bppArgb))
+    using (Graphics g = Graphics.FromImage(b))
+    using (HatchBrush hb = new HatchBrush(HatchStyle.WideUpwardDiagonal, Color.FromArgb(120, 255, 255, 255), Color.FromArgb(110, 20, 20, 22)))
+    using (Pen pen = new Pen(Color.FromArgb(240, 255, 255, 255), 2))
+    using (Font fo = new Font("Segoe UI Semibold", 10f))
+    using (SolidBrush weiss = new SolidBrush(Color.White))
+    using (SolidBrush grund = new SolidBrush(Color.FromArgb(210, 20, 20, 22))) {
+      g.Clear(Color.FromArgb(0, 0, 0, 0)); g.SmoothingMode = SmoothingMode.AntiAlias; pen.DashStyle = DashStyle.Dash;
+      foreach (Rectangle r in rs) {
+        g.FillRectangle(hb, r); g.DrawRectangle(pen, r);
+        string s = "wird verpixelt"; SizeF m = g.MeasureString(s, fo);
+        if (r.Width > m.Width + 14 && r.Height > m.Height + 10) { g.FillRectangle(grund, r.X + 5, r.Y + 5, m.Width + 6, m.Height); g.DrawString(s, fo, weiss, r.X + 8, r.Y + 5); }
+      }
+      Anzeige.Bild(b, lage.X, lage.Y);
+    } }
   public int Modus { get { return modus; } set { modus = value; aktuell = null; Durchklickbar(value == 0); Malen(); } }
   public int Anzahl { get { return figuren.Count; } }
   public void Setze(Rectangle r) { lage = r; Bounds = r; Malen(); }
@@ -125,7 +172,7 @@ public class Zeichenebene : Ebenenfenster {
     Malen(); }
   protected override void OnMouseDown(MouseEventArgs e) {
     if (modus == 0) return;
-    if (e.Button == MouseButtons.Right) { Zurueck(); return; }
+    if (e.Button == MouseButtons.Right) { if (modus == 4) ZensurWeg(new Point(e.X + lage.X, e.Y + lage.Y)); else Zurueck(); return; }
     if (e.Button != MouseButtons.Left) return;
     aktuell = new Figur(); aktuell.Art = modus; aktuell.C = Farbe; aktuell.P.Add(e.Location); aktuell.P.Add(e.Location); figuren.Add(aktuell); Malen(); }
   protected override void OnMouseMove(MouseEventArgs e) {
@@ -135,6 +182,10 @@ public class Zeichenebene : Ebenenfenster {
     Malen(); }
   protected override void OnMouseUp(MouseEventArgs e) {
     if (aktuell == null) return;
+    if (aktuell.Art == 4) {
+      figuren.Remove(aktuell); Rectangle k = Kasten(aktuell);
+      if (k.Width >= 12 && k.Height >= 12) { Zensur z = new Zensur(); z.R = new Rectangle(k.X + lage.X, k.Y + lage.Y, k.Width, k.Height); z.An = Jetzt(); Zensuren.Add(z); }
+      aktuell = null; Malen(); return; }
     Point a = aktuell.P[0], b = aktuell.P[aktuell.P.Count - 1];
     if (aktuell.Art != 1 && Math.Abs(a.X - b.X) + Math.Abs(a.Y - b.Y) < 8) figuren.Remove(aktuell);
     aktuell = null; Malen(); }
@@ -169,10 +220,11 @@ public class Zeichenebene : Ebenenfenster {
     using (Graphics g = Graphics.FromImage(b)) {
       g.Clear(Color.FromArgb(modus > 0 ? 1 : 0, 0, 0, 0));
       g.SmoothingMode = SmoothingMode.AntiAlias;
-      foreach (Figur f in figuren) Figur1(g, f, Color.FromArgb(80, 0, 0, 0), 11, 2);
-      foreach (Figur f in figuren) Figur1(g, f, f.C, 7, 0);
+      foreach (Figur f in figuren) if (f.Art != 4) Figur1(g, f, Color.FromArgb(80, 0, 0, 0), 11, 2);
+      foreach (Figur f in figuren) if (f.Art != 4) Figur1(g, f, f.C, 7, 0);
       Zeigen(b, lage.X, lage.Y);
-    } }
+    }
+    ZensurMalen(); }
 }
 
 // Kreis um den Mauszeiger, Ring bei jedem Klick.
@@ -597,6 +649,38 @@ public class PcTon {
 }
 
 // Tastenkürzel, die überall gelten (auch wenn ein anderes Programm vorne ist).
+// Zeitleiste der Vorschau-Karte: zwei Griffe (Anfang, Ende) und die weiße Abspielposition.
+public class Schnittleiste : Control {
+  public double Dauer = 1, A = 0, B = 1, Pos = 0; public Color Farbe = Color.FromArgb(255, 255, 122, 26);
+  public int Zuletzt; public event EventHandler Geaendert; int ziehen; const int R = 10;
+  public Schnittleiste() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true); Cursor = Cursors.Hand; }
+  float X(double t) { return R + (float)((Width - 2 * R) * (Dauer > 0 ? Math.Max(0, Math.Min(Dauer, t)) / Dauer : 0)); }
+  double T(int x) { double v = (x - R) / (double)Math.Max(1, Width - 2 * R) * Dauer; return Math.Max(0, Math.Min(Dauer, v)); }
+  public double Luecke { get { return Math.Min(0.3, Dauer / 4); } }
+  protected override void OnPaint(PaintEventArgs e) {
+    Graphics g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.Clear(BackColor);
+    float m = Height / 2f, xa = X(A), xb = X(B), xp = X(Pos);
+    using (SolidBrush b = new SolidBrush(Color.FromArgb(255, 62, 62, 68))) g.FillRectangle(b, R, m - 4, Width - 2 * R, 8);
+    using (SolidBrush b = new SolidBrush(Color.FromArgb(170, Farbe))) g.FillRectangle(b, xa, m - 4, Math.Max(1, xb - xa), 8);
+    foreach (float x in new float[] { xa, xb }) {
+      using (SolidBrush b = new SolidBrush(Farbe)) g.FillRectangle(b, x - 5, 2, 10, Height - 4);
+      using (Pen p = new Pen(Color.FromArgb(200, 255, 255, 255), 1)) { g.DrawLine(p, x - 1.5f, m - 5, x - 1.5f, m + 5); g.DrawLine(p, x + 1.5f, m - 5, x + 1.5f, m + 5); }
+    }
+    using (Pen p = new Pen(Color.White, 2)) g.DrawLine(p, xp, 0, xp, Height);
+  }
+  int Naechster(int x) { float da = Math.Abs(x - X(A)), db = Math.Abs(x - X(B)); if (Math.Min(da, db) > 12) return 3; return da <= db ? 1 : 2; }
+  protected override void OnMouseDown(MouseEventArgs e) { if (e.Button != MouseButtons.Left) return; ziehen = Naechster(e.X); Ziehe(e.X); }
+  protected override void OnMouseMove(MouseEventArgs e) { if (ziehen > 0) Ziehe(e.X); else Cursor = Naechster(e.X) == 3 ? Cursors.Hand : Cursors.SizeWE; }
+  protected override void OnMouseUp(MouseEventArgs e) { ziehen = 0; }
+  void Ziehe(int x) {
+    double t = T(x);
+    if (ziehen == 1) { A = Math.Max(0, Math.Min(t, B - Luecke)); Pos = A; }
+    else if (ziehen == 2) { B = Math.Min(Dauer, Math.Max(t, A + Luecke)); Pos = B; }
+    else Pos = t;
+    Zuletzt = ziehen; Invalidate(); if (Geaendert != null) Geaendert(this, EventArgs.Empty); }
+  public void SetzePos(double p) { Pos = p; Invalidate(); }
+}
+
 public class Tasten : NativeWindow {
   public int Letzte; public event EventHandler Gedrueckt;
   public Tasten() { CreateHandle(new CreateParams()); }
@@ -639,6 +723,7 @@ function Sichtbar($form) { try { [W32]::SetWindowDisplayAffinity($form.Handle, 0
 # ------------------------------------------------ Fenster
 $rahmenF = New-Object Rahmenfenster
 $ebene = New-Object Zeichenebene
+$zensurAnz = New-Object Zensuranzeige; $ebene.Anzeige = $zensurAnz
 $zeiger = New-Object Zeigerkreis
 # Startwerte sichern: PowerShell unterscheidet nicht zwischen $Breite und $script:breite
 $startX = $X; $startY = $Y; $startB = $Breite; $startH = $Hoehe
@@ -709,7 +794,8 @@ $bPalette.Add_Click({
   }
   $dlg.Dispose()
 })
-$bLoeschen = Symbol 'E75C' 'Gemaltes löschen' 'Alles Gemalte löschen' 'Alt+L'
+$bZensur = Symbol 'E72E' 'Zensieren' 'Kasten über Privates ziehen: wird im Video verpixelt. Rechte Maus auf den Kasten = weg, Esc = aus' 'Alt+V'
+$bLoeschen = Symbol 'E75C' 'Gemaltes löschen' 'Alles Gemalte löschen (Zensur-Kästen bleiben)' 'Alt+L'
 $bMaus = Symbol 'E8B0' 'Maus hervorheben' 'Ring um die Maus und Welle bei jedem Klick' 'Alt+M'
 $bEinrasten = Symbol 'E737' 'Auf Fenster einrasten' 'Rahmen springt nach 3 s auf das Fenster unter der Maus' 'Alt+W'
 Abschnitt 'Ton und Bild' | Out-Null
@@ -1084,8 +1170,9 @@ function Ausdruck($ts, $vs, $tv = 't') {
 # ------------------------------------------------ Zeichnen und Maus
 function Malmodus($m) {
   $ebene.Modus = $(if ($ebene.Modus -eq $m) { 0 } else { $m })
-  Aktiv $bStift ($ebene.Modus -eq 1); Aktiv $bRechteck ($ebene.Modus -eq 2); Aktiv $bPfeil ($ebene.Modus -eq 3)
-  if ($ebene.Modus -gt 0) { $null = $tasten.Anmelden(8, 0, 0x1B); Status 'Malen an. Esc = aus, dann klickst du wieder normal.' $orange }
+  Aktiv $bStift ($ebene.Modus -eq 1); Aktiv $bRechteck ($ebene.Modus -eq 2); Aktiv $bPfeil ($ebene.Modus -eq 3); Aktiv $bZensur ($ebene.Modus -eq 4)
+  if ($ebene.Modus -eq 4) { $null = $tasten.Anmelden(8, 0, 0x1B); Status 'Zensieren an: Kasten über Privates ziehen, im Video wird er verpixelt. Rechte Maus = weg, Esc = aus.' $orange }
+  elseif ($ebene.Modus -gt 0) { $null = $tasten.Anmelden(8, 0, 0x1B); Status 'Malen an. Esc = aus, dann klickst du wieder normal.' $orange }
   else { $tasten.Abmelden(8); if (-not $script:ff) { Status 'Bereit. Klicks gehen durch den Rahmen durch.' $grau } }
 }
 function MausUmschalten { if ($zeiger.Visible) { $zeiger.Aus(); Aktiv $bMaus $false } else { $zeiger.An(); Aktiv $bMaus $true } }
@@ -1229,6 +1316,7 @@ function AufnahmeStarten {
     Grundzustand; return
   }
   $script:ff = $p
+  $ebene.ZensurStart($script:sw)
   $script:pcWav = $null
   if ($script:opt.pcton) { $script:pcWav = [IO.Path]::ChangeExtension($script:roh, '.pc.wav'); $script:pc.Start($script:pcWav, $script:sw) }
   WegMerken
@@ -1246,6 +1334,7 @@ function AufnahmeStoppen {
   Status 'Video wird gespeichert …' $orange -bleibt
   [System.Windows.Forms.Application]::DoEvents()
   $tStopp = $script:sw.Elapsed.TotalSeconds
+  $script:zensurText = $ebene.ZensurStopp()
   Beenden $script:ff 'Bildschirm'; $script:ff = $null
   Beenden $script:geraeteProz 'Kamera/Mikro'; $script:geraeteProz = $null
   if (($script:aufKam -or $script:aufMik) -and (-not (Test-Path -LiteralPath $script:rohGeraete) -or (Get-Item -LiteralPath $script:rohGeraete).Length -lt 1000)) {
@@ -1308,6 +1397,26 @@ function Fertigstellen($tStopp) {
   # Gesamtschaltung: Bild (Ausschnitt, Zoom), dazu Kamera in der Ecke und Ton aus Mikro und PC
   # Weitere Eingänge werden mit -itsoffset genau auf das erste Bildschirmbild gelegt; aresample füllt/kürzt den Tonanfang.
   $teile = New-Object System.Collections.Generic.List[string]; $script:eingWeitere = ''; $nr = 1; $gi = 0
+  # Zensur: jeder Kasten wird im ganzen Rohbild (Bildschirmkoordinaten) verpixelt, bevor Ausschnitt und Zoom kommen.
+  # So bleibt er an der Stelle auf dem Bildschirm, auch wenn der Rahmen wandert oder gezoomt wird.
+  $quelle = '[0:v:0]'; $zn = 0
+  $SW = Gerade $script:aufScr.Width; $SH = Gerade $script:aufScr.Height
+  foreach ($zeile in ([string]$script:zensurText -split "`n")) {
+    if (-not $zeile.Trim()) { continue }
+    $v = @($zeile.Trim().Split(';') | ForEach-Object { [double]::Parse($_, $inv) })
+    $x0 = Gerade ([math]::Max(0, $v[0] - $script:aufScr.X)); $y0 = Gerade ([math]::Max(0, $v[1] - $script:aufScr.Y))
+    $x1 = [math]::Min($SW, $v[0] - $script:aufScr.X + $v[2]); $y1 = [math]::Min($SH, $v[1] - $script:aufScr.Y + $v[3])
+    $zw = Gerade ($x1 - $x0); $zh = Gerade ($y1 - $y0)
+    if ($zw -lt 8 -or $zh -lt 8) { continue }
+    $von = [math]::Max(0.0, $v[4] - $versatz); $bis = if ($v[5] -lt 0) { 1e6 } else { $v[5] - $versatz }
+    if ($bis -le $von) { continue }
+    $pw = [math]::Max(2, [int][math]::Round($zw / 18)); $ph = [math]::Max(2, [int][math]::Round($zh / 18))
+    $teile.Add("${quelle}split[zq$zn][zk$zn]")
+    $teile.Add("[zk$zn]crop=${zw}:${zh}:${x0}:${y0},scale=${pw}:${ph}:flags=area,scale=${zw}:${zh}:flags=neighbor[zp$zn]")
+    $teile.Add("[zq$zn][zp$zn]overlay=${x0}:${y0}:enable='between(t,$(N $von),$(N $bis))'[zv$zn]")
+    $quelle = "[zv$zn]"; $zn++
+  }
+  if ($zn -gt 0) { Notiz "Zensur: $zn Kasten/Kästen werden verpixelt" }
   if ($script:aufKam -or $script:aufMik) {
     $G0 = StartZeit $script:rohGeraete
     $lage = if ($null -ne $G0 -and $null -ne $S0) { $G0 - $S0 } else { 0.0 }
@@ -1317,10 +1426,10 @@ function Fertigstellen($tStopp) {
   $anpassen = 'aresample=48000:async=1:min_hard_comp=0.01:first_pts=0,aformat=sample_fmts=fltp:channel_layouts=stereo'
   if ($script:aufKam) {
     $m = KameraMasse $OW $OH; $kx = if ($script:aufKamEcke -eq 'links') { "$($m[2])" } else { "W-w-$($m[2])" }
-    $teile.Add("[0:v:0]$filter[bild]")
+    $teile.Add("$quelle$filter[bild]")
     $teile.Add("[${gi}:v:0]scale=$($m[0]):$($m[1]):flags=lanczos,pad=iw+8:ih+8:4:4:color=0xFF7A1A,setsar=1[kam]")
     $teile.Add("[bild][kam]overlay=x=${kx}:y=H-h-$($m[2]):eof_action=pass,format=yuv420p[v]")
-  } else { $teile.Add("[0:v:0]$filter[v]") }
+  } else { $teile.Add("$quelle$filter[v]") }
   $ton = New-Object System.Collections.Generic.List[string]
   if ($script:aufMik) { $teile.Add("[${gi}:a:0]$anpassen[mik]"); $ton.Add('[mik]') }
   if ($script:pcWav) {
@@ -1375,7 +1484,7 @@ function Weiter {
   if ($Probe -gt 0) { $text = $Einsatz } else {
     $text = Fragen
     if ($null -eq $text) {
-      [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($datei, 'OnlyErrorDialogs', 'SendToRecycleBin')
+      for ($i = 0; $i -lt 15; $i++) { try { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($datei, 'OnlyErrorDialogs', 'SendToRecycleBin'); break } catch { Start-Sleep -Milliseconds 300 } }
       Notiz "Weggeworfen (Papierkorb): $datei"
       Status 'Video weggeworfen (Papierkorb)' $orange; $zurueck.Start()
       $knopf.Enabled = $true; return
@@ -1394,44 +1503,156 @@ function Standbild($datei, $sek) {
     return [System.Drawing.Image]::FromStream((New-Object IO.MemoryStream(, $b)))
   } catch { return $null }
 }
+# Esc in der Karte: hier = ablegen ohne Notiz (öffentliche Fassung mit Upload-Adresse: nur lokal behalten)
+$script:escWirkung = $(if ($Adresse) { 'Ignore' } else { 'OK' })
+$script:nurLokal = $false
+function Zeit($s) { $s = [math]::Max(0.0, [double]$s); '{0}:{1}' -f [int][math]::Floor($s / 60), ([math]::Floor(($s % 60) * 10) / 10).ToString('00.0', $deu) }
+$script:wpf = $null
+function WpfLaden {
+  if ($null -eq $script:wpf) {
+    try { Add-Type -AssemblyName PresentationCore, PresentationFramework, WindowsBase, WindowsFormsIntegration; $script:wpf = $true }
+    catch { Notiz "Abspielen nicht möglich: $_"; $script:wpf = $false }
+  }
+  return $script:wpf
+}
+# Kürzen: genau auf das Bild (neu kodiert), Ergebnis ersetzt die Datei. Klappt es nicht, bleibt das ungekürzte Video.
+function Kuerzen($datei, $von, $bis) {
+  Status 'Video wird gekürzt …' $orange -bleibt; [System.Windows.Forms.Application]::DoEvents()
+  $kurz = [IO.Path]::Combine([IO.Path]::GetDirectoryName($datei), [IO.Path]::GetFileNameWithoutExtension($datei) + '.kurz.mp4')
+  $ton = [bool](& ffprobe -v error -select_streams a -show_entries stream=index -of csv=p=0 "$datei" 2>$null)
+  $map = '-map 0:v:0 ' + $(if ($ton) { '-map 0:a:0 -c:a aac -b:a 192k' } else { '-an' })
+  foreach ($enc in @('-c:v h264_nvenc -preset p5 -rc vbr -cq 19 -b:v 0', '-c:v libx264 -preset veryfast -crf 18')) {
+    $arg = "-hide_banner -nostats -loglevel error -y -ss $(N $von) -i `"$datei`" -t $(N ($bis - $von)) $map $enc -profile:v high -movflags +faststart `"$kurz`""
+    $psi = New-Object System.Diagnostics.ProcessStartInfo 'ffmpeg', $arg
+    $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.RedirectStandardError = $true
+    $pr = [System.Diagnostics.Process]::Start($psi); $fehler = $pr.StandardError.ReadToEndAsync()
+    while (-not $pr.HasExited) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 50 }
+    if ($pr.ExitCode -eq 0 -and (Test-Path -LiteralPath $kurz) -and (Get-Item -LiteralPath $kurz).Length -gt 1000) {
+      for ($i = 0; $i -lt 15; $i++) {
+        try { Move-Item -LiteralPath $kurz -Destination $datei -Force -ErrorAction Stop; Notiz "Gekürzt auf $(N $von)–$(N $bis) s: $datei"; return $true }
+        catch { Start-Sleep -Milliseconds 300 }
+      }
+      Notiz "Gekürzte Fassung ließ sich nicht einsetzen: $kurz"; return $false
+    }
+    Notiz "Kürzen ging nicht: $($fehler.Result)"
+  }
+  Remove-Item -LiteralPath $kurz -Force -ErrorAction SilentlyContinue
+  return $false
+}
+
+# Vorschau-Karte unten rechts nach dem Stopp: Video zum Abspielen, Zeitleiste mit Griffen zum Kürzen, Notiz,
+# Ablegen oder Wegwerfen. Ohne WPF-Spieler (sehr selten) gibt es wie früher nur ein Standbild.
 function Fragen($datei = $script:datei, [int]$zuNach = 0) {
   $dauer = 0.0
   try { $dauer = [double]::Parse((& ffprobe -v error -show_entries format=duration -of csv=p=0 "$datei" | Select-Object -First 1).Trim(), $inv) } catch {}
   $mb = (Get-Item -LiteralPath $datei).Length / 1MB
   $fmt = switch -Wildcard ([IO.Path]::GetFileName($datei)) { '*_9x16_*' { '9:16' } '*_16x9_*' { '16:9' } default { 'Frei' } }
-  $info = '{0}:{1:00}  ·  {2}  ·  {3} MB' -f [int][math]::Floor($dauer / 60), ([int][math]::Floor($dauer) % 60), $fmt, ([math]::Round($mb, 1).ToString($deu))
+  $script:nurLokal = $false
 
+  $KB = 400; $KH = 584
   $f = New-Object Kapselfenster; $f.Text = 'Aufnahme-Rahmen'; $f.ShowInTaskbar = $true; $f.KeyPreview = $true
-  $f.ClientSize = New-Object System.Drawing.Size(360, 364); $f.Font = New-Object System.Drawing.Font 'Segoe UI', 9.5
+  $f.ClientSize = New-Object System.Drawing.Size($KB, $KH); $f.Font = New-Object System.Drawing.Font 'Segoe UI', 9.5
   $wa = [System.Windows.Forms.Screen]::FromControl($rahmenF).WorkingArea
-  $f.Location = New-Object System.Drawing.Point(($wa.Right - 360 - 24), ($wa.Bottom - 364 - 24))
-  $bild = New-Object System.Windows.Forms.PictureBox; $bild.SetBounds(12, 12, 336, 189); $bild.SizeMode = 'Zoom'; $bild.BackColor = [System.Drawing.Color]::Black
-  $titel = New-Object System.Windows.Forms.Label; $titel.Text = 'Aufnahme fertig'; $titel.SetBounds(12, 210, 336, 22)
+  $f.Location = New-Object System.Drawing.Point(($wa.Right - $KB - 24), ([math]::Max($wa.Top, $wa.Bottom - $KH - 24)))
+  $bild = New-Object System.Windows.Forms.PictureBox; $bild.SetBounds(12, 12, 376, 300); $bild.SizeMode = 'Zoom'; $bild.BackColor = [System.Drawing.Color]::Black
+  $me = $null; $spieler = $null
+  if (WpfLaden) {
+    try {
+      $me = New-Object System.Windows.Controls.MediaElement
+      $me.LoadedBehavior = [System.Windows.Controls.MediaState]::Manual; $me.UnloadedBehavior = [System.Windows.Controls.MediaState]::Manual
+      $me.ScrubbingEnabled = $true; $me.Stretch = [System.Windows.Media.Stretch]::Uniform
+      $gitter = New-Object System.Windows.Controls.Grid; $gitter.Background = [System.Windows.Media.Brushes]::Black; [void]$gitter.Children.Add($me)
+      $spieler = New-Object System.Windows.Forms.Integration.ElementHost; $spieler.SetBounds(12, 12, 376, 300); $spieler.BackColor = [System.Drawing.Color]::Black; $spieler.Child = $gitter
+    } catch { Notiz "Spieler ging nicht: $_"; $me = $null; $spieler = $null }
+  }
+  $schnitt = New-Object Schnittleiste; $schnitt.SetBounds(12, 320, 376, 30); $schnitt.BackColor = [Symbolknopf]::Grund; $schnitt.Farbe = $orange
+  $schnitt.Dauer = [math]::Max(0.1, $dauer); $schnitt.A = 0; $schnitt.B = $schnitt.Dauer
+  $knopfSchrift = New-Object System.Drawing.Font 'Segoe UI Semibold', 9
+  $bSpiel = New-Object System.Windows.Forms.Button; $bSpiel.SetBounds(12, 358, 44, 30); $bSpiel.Font = New-Object System.Drawing.Font 'Segoe MDL2 Assets', 11
+  $bSpiel.Text = [string][char]0xE768
+  $bAnf = New-Object System.Windows.Forms.Button; $bAnf.SetBounds(62, 358, 104, 30); $bAnf.Text = 'Anfang hier'; $bAnf.Font = $knopfSchrift
+  $bEnd = New-Object System.Windows.Forms.Button; $bEnd.SetBounds(172, 358, 92, 30); $bEnd.Text = 'Ende hier'; $bEnd.Font = $knopfSchrift
+  $lZeit = New-Object System.Windows.Forms.Label; $lZeit.SetBounds(268, 358, 120, 30); $lZeit.TextAlign = 'MiddleRight'; $lZeit.ForeColor = Farbe 220 220 225
+  foreach ($k in @($bSpiel, $bAnf, $bEnd)) { $k.FlatStyle = 'Flat'; $k.FlatAppearance.BorderSize = 0; $k.Cursor = 'Hand'; $k.BackColor = Farbe 52 52 57; $k.ForeColor = Farbe 235 235 240; $k.FlatAppearance.MouseOverBackColor = Farbe 70 70 76; $k.TabStop = $false }
+  $lHilfe = New-Object System.Windows.Forms.Label; $lHilfe.SetBounds(12, 392, 376, 18); $lHilfe.ForeColor = $grau; $lHilfe.Font = New-Object System.Drawing.Font 'Segoe UI', 8.5
+  $lHilfe.Text = 'Orange Griffe ziehen = vorne und hinten abschneiden'
+  $titel = New-Object System.Windows.Forms.Label; $titel.Text = 'Aufnahme fertig'; $titel.SetBounds(12, 418, 376, 22)
   $titel.Font = New-Object System.Drawing.Font 'Segoe UI Semibold', 11.5; $titel.ForeColor = [System.Drawing.Color]::White
-  $lInfo = New-Object System.Windows.Forms.Label; $lInfo.Text = $info; $lInfo.SetBounds(12, 233, 336, 20); $lInfo.ForeColor = $grau
-  $l = New-Object System.Windows.Forms.Label; $l.Text = 'Notiz zum Video (darf leer bleiben)'; $l.SetBounds(12, 258, 336, 20); $l.ForeColor = Farbe 200 200 205
-  $t = New-Object System.Windows.Forms.TextBox; $t.SetBounds(12, 280, 336, 26); $t.BorderStyle = 'FixedSingle'
+  $lInfo = New-Object System.Windows.Forms.Label; $lInfo.SetBounds(12, 441, 376, 20); $lInfo.ForeColor = $grau
+  $l = New-Object System.Windows.Forms.Label; $l.Text = 'Notiz zum Video (darf leer bleiben)'; $l.SetBounds(12, 466, 376, 20); $l.ForeColor = Farbe 200 200 205
+  $t = New-Object System.Windows.Forms.TextBox; $t.SetBounds(12, 488, 376, 26); $t.BorderStyle = 'FixedSingle'
   $t.BackColor = Farbe 44 44 48; $t.ForeColor = [System.Drawing.Color]::White; $t.Font = New-Object System.Drawing.Font 'Segoe UI', 10.5
-  $ok = New-Object System.Windows.Forms.Button; $ok.Text = $(if ($Adresse) { 'Hochladen' } else { 'Behalten' }); $ok.SetBounds(12, 318, 206, 34); $ok.DialogResult = 'OK'
-  $weg = New-Object System.Windows.Forms.Button; $weg.Text = 'Wegwerfen'; $weg.SetBounds(226, 318, 122, 34); $weg.DialogResult = 'Abort'
+  $ok = New-Object System.Windows.Forms.Button; $ok.Text = $(if ($Adresse) { 'Hochladen' } else { 'Behalten' }); $ok.SetBounds(12, 538, 246, 34); $ok.DialogResult = 'OK'
+  $weg = New-Object System.Windows.Forms.Button; $weg.Text = 'Wegwerfen'; $weg.SetBounds(266, 538, 122, 34); $weg.DialogResult = 'Abort'
   foreach ($k in @($ok, $weg)) { $k.FlatStyle = 'Flat'; $k.FlatAppearance.BorderSize = 0; $k.Cursor = 'Hand'; $k.Font = New-Object System.Drawing.Font 'Segoe UI Semibold', 9.5 }
   $ok.BackColor = $orange; $ok.ForeColor = [System.Drawing.Color]::Black; $ok.FlatAppearance.MouseOverBackColor = Farbe 255 146 64
   $weg.BackColor = Farbe 52 52 57; $weg.ForeColor = Farbe 235 235 240; $weg.FlatAppearance.MouseOverBackColor = Farbe 70 70 76
-  $f.Controls.AddRange(@($bild, $titel, $lInfo, $l, $t, $ok, $weg)); $f.AcceptButton = $ok
-  $f.Add_KeyDown({ param($s, $e) if ($e.KeyCode -eq 'Escape') { $f.DialogResult = 'OK' } })   # Esc = behalten ohne Notiz
-  # Karte sofort zeigen, Standbild erst danach holen (ffmpeg braucht bei voller Grafikkarte ein paar Sekunden)
-  $f.Add_Shown({ if (-not $ProbeKarte) { Unsichtbar $f }; $f.Activate(); $t.Focus(); $f.Refresh()
-    $bild.Image = Standbild $datei ([math]::Max(0.0, $dauer / 2)) })
-  if ($zuNach -gt 0) { $zu = New-Object System.Windows.Forms.Timer; $zu.Interval = $zuNach * 1000; $zu.Add_Tick({ $zu.Stop(); $f.DialogResult = 'Abort' }); $zu.Start() }
+  $f.Controls.AddRange(@($(if ($spieler) { $spieler } else { $bild }), $schnitt, $bSpiel, $bAnf, $bEnd, $lZeit, $lHilfe, $titel, $lInfo, $l, $t, $ok, $weg)); $f.AcceptButton = $ok
+  if (-not $me) { foreach ($k in @($bSpiel, $bAnf, $bEnd)) { $k.Enabled = $false }; $lHilfe.Text = 'Griffe ziehen = vorne und hinten abschneiden (Abspielen geht hier nicht)' }
+
+  $sp = @{ spielt = $false }
+  $zeitzeile = {
+    $lang = $schnitt.B - $schnitt.A; $gekuerzt = $schnitt.A -gt 0.05 -or $schnitt.B -lt $schnitt.Dauer - 0.05
+    $lZeit.Text = "$(Zeit $schnitt.A) – $(Zeit $schnitt.B)"
+    $laenge = if ($gekuerzt) { "Länge $(Zeit $lang) von $(Zeit $schnitt.Dauer)" } else { "Länge $(Zeit $lang)" }
+    $lInfo.Text = '{0}  ·  {1}  ·  {2} MB' -f $laenge, $fmt, ([math]::Round($mb, 1).ToString($deu))
+  }
+  $halt = { if ($me) { $me.Pause() }; $sp.spielt = $false; $bSpiel.Text = [string][char]0xE768 }
+  $springe = { param($sek) if ($me) { $me.Position = [TimeSpan]::FromSeconds([math]::Max(0.0, $sek)) } }
+  $takt = New-Object System.Windows.Forms.Timer; $takt.Interval = 40
+  $takt.Add_Tick({
+    if (-not $me -or -not $sp.spielt) { return }
+    $p = $me.Position.TotalSeconds
+    if ($p -ge $schnitt.B) { & $halt; & $springe $schnitt.B; $p = $schnitt.B }
+    $schnitt.SetzePos($p)
+  })
+  $schnitt.add_Geaendert({ & $halt; & $springe $schnitt.Pos; & $zeitzeile })
+  $bSpiel.Add_Click({
+    if (-not $me) { return }
+    if ($sp.spielt) { & $halt; return }
+    if ($schnitt.Pos -lt $schnitt.A -or $schnitt.Pos -ge $schnitt.B - 0.05) { $schnitt.SetzePos($schnitt.A); & $springe $schnitt.A }
+    $me.Play(); $sp.spielt = $true; $bSpiel.Text = [string][char]0xE769; $takt.Start()
+  })
+  $bAnf.Add_Click({ $schnitt.A = [math]::Max(0.0, [math]::Min($schnitt.Pos, $schnitt.B - $schnitt.Luecke)); $schnitt.Invalidate(); & $zeitzeile })
+  $bEnd.Add_Click({ & $halt; $schnitt.B = [math]::Min($schnitt.Dauer, [math]::Max($schnitt.Pos, $schnitt.A + $schnitt.Luecke)); $schnitt.SetzePos($schnitt.B); & $springe $schnitt.B; & $zeitzeile })
+  & $zeitzeile
+
+  $f.Add_KeyDown({ param($s, $e) if ($e.KeyCode -eq 'Escape') { $f.DialogResult = $script:escWirkung } })
+  # Karte sofort zeigen, Video bzw. Standbild erst danach laden (ffmpeg braucht bei voller Grafikkarte ein paar Sekunden)
+  $f.Add_Shown({
+    if (-not $ProbeKarte) { Unsichtbar $f }; $f.Activate(); $t.Focus(); $f.Refresh()
+    if ($me) {
+      $me.Add_MediaFailed({ Notiz "Abspielen ging nicht: $($_.ErrorException.Message)"; $sp.spielt = $false
+        foreach ($k in @($bSpiel, $bAnf, $bEnd)) { $k.Enabled = $false }; $f.Controls.Remove($spieler); $f.Controls.Add($bild)
+        $bild.Image = Standbild $datei ([math]::Max(0.0, $dauer / 2)) })
+      $me.Add_MediaOpened({ $me.Pause(); & $springe 0.0 })
+      $me.Source = New-Object Uri($datei); $me.Volume = 1; $me.Pause()
+    } else { $bild.Image = Standbild $datei ([math]::Max(0.0, $dauer / 2)) }
+    if ($ProbeKuerzen) {
+      $w = @($ProbeKuerzen.Split(',') | ForEach-Object { [double]::Parse($_, $inv) })
+      $schnitt.A = $w[0]; $schnitt.B = [math]::Min($schnitt.Dauer, $w[1]); $schnitt.SetzePos($w[0]); & $zeitzeile
+    }
+  })
+  if ($zuNach -gt 0) {
+    $zu = New-Object System.Windows.Forms.Timer; $zu.Interval = $zuNach * 1000
+    $zu.Add_Tick({ $zu.Stop(); $f.DialogResult = $(if ($ProbeKuerzen) { 'OK' } else { 'Abort' }) }); $zu.Start()
+    $los = New-Object System.Windows.Forms.Timer; $los.Interval = 2000; $los.Add_Tick({ $los.Stop(); $bSpiel.PerformClick() }); $los.Start()
+  }
   $erg = $f.ShowDialog()
+  $takt.Stop(); $von = $schnitt.A; $bis = $schnitt.B
+  if ($me) { try { $me.Stop(); $me.Close(); $me.Source = $null } catch {} }
   $text = $t.Text.Trim(); if ($bild.Image) { $bild.Image.Dispose() }; $f.Dispose()
   if ($erg -eq 'Abort') { return $null }
+  if ($von -gt 0.05 -or $bis -lt $dauer - 0.05) {
+    if (-not (Kuerzen $datei $von $bis)) { Status 'Kürzen ging nicht, Video bleibt ungekürzt' $rot }
+  }
+  $script:nurLokal = ($erg -eq 'Ignore')
   return $text
 }
 
 function Ablegen($datei, $text) {
   if ($text) { Notiz "Notiz zu $([IO.Path]::GetFileName($datei)): $text" }
-  if (-not $Adresse) { Fertig $true 'lokal'; return }
+  if (-not $Adresse -or $script:nurLokal) { Fertig $true 'lokal'; return }
   Status 'Lade hoch …' $orange; $knopf.Text = 'lädt hoch …'
   try {
     $name = [IO.Path]::GetFileName($datei)
@@ -1453,7 +1674,7 @@ function Fertig($ok, $grund) {
   Grundzustand
   if ($ok) {
     Notiz "Fertig ($grund): $datei"
-    Status $(if ($Adresse) { '✓ Hochgeladen' } else { '✓ Gespeichert in Videos\Aufnahme-Rahmen' }) $gruen
+    Status $(if ($Adresse -and $grund -ne 'lokal') { '✓ Hochgeladen' } else { '✓ Gespeichert in Videos\Aufnahme-Rahmen' }) $gruen
   } else {
     Notiz "Nicht abgelegt: $grund"
     Status 'Nur lokal gespeichert' $orange
@@ -1476,7 +1697,7 @@ $uhr.Add_Tick({
   $knopf.Wert = '{0:00}:{1:00}' -f [int][math]::Floor($sek / 60), ($sek % 60)
   $knopf.WertFarbe = $(if ($script:blink) { Farbe 255 205 200 } else { [System.Drawing.Color]::White }); $knopf.Invalidate()
   if ($script:ff -and $script:ff.HasExited) {
-    $uhr.Stop(); Notiz "ffmpeg brach ab: $($script:ff.StandardError.ReadToEnd())"; $script:ff = $null; foreach ($f in Fenster) { Sichtbar $f }
+    $uhr.Stop(); Notiz "ffmpeg brach ab: $($script:ff.StandardError.ReadToEnd())"; $script:ff = $null; $null = $ebene.ZensurStopp(); foreach ($f in Fenster) { Sichtbar $f }
     if ($script:pcWav) { $script:pc.Stopp() }
     Beenden $script:geraeteProz 'Kamera/Mikro'; $script:geraeteProz = $null
     [System.Windows.Forms.MessageBox]::Show("Die Aufnahme ist abgebrochen. Was bis dahin gefilmt war, liegt in:`n$RohOrdner", 'Aufnahme-Rahmen') | Out-Null
@@ -1504,7 +1725,7 @@ function AufnahmeKnopf {
 $knopf.Add_Click({ AufnahmeKnopf })
 $bHoch.Add_Click({ FormatSetzen '9x16' }); $bQuer.Add_Click({ FormatSetzen '16x9' }); $bFrei.Add_Click({ FormatSetzen 'frei' })
 $bZoom.Add_Click({ ZoomUmschalten }); $bStufe.Add_Click({ StufeWechseln })
-$bStift.Add_Click({ Malmodus 1 }); $bRechteck.Add_Click({ Malmodus 2 }); $bPfeil.Add_Click({ Malmodus 3 })
+$bStift.Add_Click({ Malmodus 1 }); $bRechteck.Add_Click({ Malmodus 2 }); $bPfeil.Add_Click({ Malmodus 3 }); $bZensur.Add_Click({ Malmodus 4 })
 $bLoeschen.Add_Click({ $ebene.Loeschen() }); $bMaus.Add_Click({ MausUmschalten })
 $bEinrasten.Add_Click({ EinrastenKnopf })
 $bZahnrad.Add_Click({ Start-Process explorer.exe "`"$Ordner`"" })
@@ -1512,9 +1733,9 @@ $bMikro.Add_Click({ MikroMenue }); $bKamera.Add_Click({ KameraMenue })
 $bPc.Add_Click({ Umschalten 'pcton' }); $bFps.Add_Click({ Umschalten 'fps' })
 $bSparsam.Add_Click({ Umschalten 'sparsam' }); $bAbdunkeln.Add_Click({ Umschalten 'abdunkeln' })
 function Schliessen {
-  foreach ($id in 1..9) { try { $tasten.Abmelden($id) } catch {} }
+  foreach ($id in 1..10) { try { $tasten.Abmelden($id) } catch {} }
   try { $zeiger.Aus() } catch {}
-  $ebene.Close(); $zeiger.Close(); $rahmenF.Close(); $leiste.Close()
+  $ebene.Close(); $zensurAnz.Close(); $zeiger.Close(); $rahmenF.Close(); $leiste.Close()
 }
 $bZu.Add_Click({ if (-not $script:ff -and -not $script:nach -and -not $script:hochladen) { Schliessen } })
 
@@ -1547,12 +1768,12 @@ $tasten.add_Gedrueckt({
     switch ($tasten.Letzte) {
       1 { AufnahmeKnopf } 2 { ZoomUmschalten } 3 { Malmodus 1 } 4 { Malmodus 2 } 5 { Malmodus 3 }
       6 { $ebene.Loeschen() } 7 { MausUmschalten } 8 { if ($ebene.Modus -gt 0) { Malmodus $ebene.Modus } }
-      9 { Einrasten ([System.Windows.Forms.Cursor]::Position) }
+      9 { Einrasten ([System.Windows.Forms.Cursor]::Position) } 10 { Malmodus 4 }
     }
   } catch { Notiz "Taste: $_" }
 })
-$belegung = @{ 1 = 0x41; 2 = 0x5A; 3 = 0x53; 4 = 0x52; 5 = 0x50; 6 = 0x4C; 7 = 0x4D; 9 = 0x57 }
-$namen = @{ 1 = 'Alt+A'; 2 = 'Alt+Z'; 3 = 'Alt+S'; 4 = 'Alt+R'; 5 = 'Alt+P'; 6 = 'Alt+L'; 7 = 'Alt+M'; 9 = 'Alt+W' }
+$belegung = @{ 1 = 0x41; 2 = 0x5A; 3 = 0x53; 4 = 0x52; 5 = 0x50; 6 = 0x4C; 7 = 0x4D; 9 = 0x57; 10 = 0x56 }
+$namen = @{ 1 = 'Alt+A'; 2 = 'Alt+Z'; 3 = 'Alt+S'; 4 = 'Alt+R'; 5 = 'Alt+P'; 6 = 'Alt+L'; 7 = 'Alt+M'; 9 = 'Alt+W'; 10 = 'Alt+V' }
 foreach ($id in $belegung.Keys) {
   if (-not $tasten.Anmelden($id, 1, $belegung[$id])) {
     Notiz "Tastenkürzel $id belegt"
@@ -1562,7 +1783,7 @@ foreach ($id in $belegung.Keys) {
 
 # ------------------------------------------------ Start
 foreach ($st in $schatten) { $st.Bounds = New-Object System.Drawing.Rectangle(-32000, -32000, 1, 1); $st.Show() }
-$ebene.Show(); $rahmenF.Show()
+$ebene.Show(); $zensurAnz.Show(); Unsichtbar $zensurAnz; $rahmenF.Show()
 $zahl.Show(); $zahl.Hide()
 $rahmenF.Verhaeltnis = switch ($Format) { '9x16' { 9 / 16 } '16x9' { 16 / 9 } default { 0 } }
 if ($startH -gt 0 -or $startB -gt 0) {
@@ -1595,6 +1816,7 @@ if ($Probe -gt 0) {
     if (-not $script:probeAuf) { return }
     $a = ((Get-Date) - $script:probeAuf).TotalSeconds
     if ($ProbeZeichnen -and -not $script:probeSchritte.zeichnen -and $a -ge 0.8) { $script:probeSchritte.zeichnen = $true; $ebene.TestFiguren() }
+    if ($ProbeZensur -and -not $script:probeSchritte.zensur -and $a -ge 1.0) { $script:probeSchritte.zensur = $true; $ebene.ZensurTest() }
     if ($ProbeVerschieben -and $a -ge 1.0 -and $a -le 3.2) {
       if (-not $script:probeSchritte.wegAb) { $script:probeSchritte.wegAb = @($script:x, $script:y) }
       $k = [math]::Min(1.0, ($a - 1.0) / 2.0); $ab = $script:probeSchritte.wegAb
