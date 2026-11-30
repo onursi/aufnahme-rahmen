@@ -2,7 +2,7 @@
 # Formate: 9:16 (TikTok/Shorts/Reels, Video 1080×1920), 16:9 (YouTube, 1920×1080), Frei (Video = Ausschnittgröße).
 # Größe: an Ecken/Kanten des Rahmens ziehen (bei 9:16/16:9 mit festem Seitenverhältnis) oder Mausrad auf der Leiste.
 # Beschriftete Bedienleiste neben dem Rahmen (nie im Video), jede Zeile mit sichtbarem Tastenkürzel: Format,
-# Aufnehmen mit laufender Zeit, Zoom, Stift/Rahmen/Pfeil, Löschen, Maus hervorheben, Einrasten, dazu Mikro, PC-Ton,
+# Aufnehmen mit laufender Zeit, Zoom, Stift/Rahmen/Pfeil in 6 wählbaren Farben, Löschen, Maus hervorheben, Einrasten, dazu Mikro, PC-Ton,
 # Kamera, 60 Bilder/s, Sparsam und Abdunkeln als Schalter. Außerhalb des Rahmens abgedunkelt, 3-2-1 vor der
 # Aufnahme, nach dem Stopp eine Vorschau-Karte mit Standbild, Notiz, Behalten oder Wegwerfen.
 # Zeichnungen und Maus-Kreis sind echte Fenster über dem Bild und landen im Video. Der Zoom wird nach dem Stopp
@@ -105,7 +105,7 @@ public class Ebenenfenster : Form {
   protected void Zeigen(Bitmap b, int x, int y) { if (IsHandleCreated) W32.Zeige(Handle, b, x, y); }
 }
 
-public class Figur { public int Art; public List<Point> P = new List<Point>(); }
+public class Figur { public int Art; public Color C = Color.FromArgb(255, 255, 122, 26); public List<Point> P = new List<Point>(); }
 
 // Zeichenebene genau über dem Aufnahmebereich: 1 = Stift, 2 = Rahmen, 3 = Pfeil.
 public class Zeichenebene : Ebenenfenster {
@@ -127,7 +127,7 @@ public class Zeichenebene : Ebenenfenster {
     if (modus == 0) return;
     if (e.Button == MouseButtons.Right) { Zurueck(); return; }
     if (e.Button != MouseButtons.Left) return;
-    aktuell = new Figur(); aktuell.Art = modus; aktuell.P.Add(e.Location); aktuell.P.Add(e.Location); figuren.Add(aktuell); Malen(); }
+    aktuell = new Figur(); aktuell.Art = modus; aktuell.C = Farbe; aktuell.P.Add(e.Location); aktuell.P.Add(e.Location); figuren.Add(aktuell); Malen(); }
   protected override void OnMouseMove(MouseEventArgs e) {
     if (aktuell == null) return;
     if (aktuell.Art == 1) { Point l = aktuell.P[aktuell.P.Count - 1]; if (Math.Abs(l.X - e.X) + Math.Abs(l.Y - e.Y) < 3) return; aktuell.P.Add(e.Location); }
@@ -170,7 +170,7 @@ public class Zeichenebene : Ebenenfenster {
       g.Clear(Color.FromArgb(modus > 0 ? 1 : 0, 0, 0, 0));
       g.SmoothingMode = SmoothingMode.AntiAlias;
       foreach (Figur f in figuren) Figur1(g, f, Color.FromArgb(80, 0, 0, 0), 11, 2);
-      foreach (Figur f in figuren) Figur1(g, f, Farbe, 7, 0);
+      foreach (Figur f in figuren) Figur1(g, f, f.C, 7, 0);
       Zeigen(b, lage.X, lage.Y);
     } }
 }
@@ -295,7 +295,7 @@ public class Rahmenfenster : Form {
 // 4 Abschnitts-Überschrift (nicht klickbar), 5 Schalter (Apple-Kippschalter rechts), 6 Format-Symbol (Seitenverhältnis Form).
 public class Symbolknopf : Control {
   public string Glyph = "", Beschriftung = "", Wert = "", Taste = ""; public bool An = false, Punkt = false, TasteFrei = true, Pfeil = false;
-  public int Art = 0; public float Form = 0; bool hover = false, gedrueckt = false;
+  public int Art = 0; public float Form = 0; bool hover = false, gedrueckt = false; public Color Tupfer = Color.Empty;
   public Color WertFarbe = Color.Empty;
   public static Color Grund = Color.FromArgb(255, 28, 28, 32);
   public Color Akzent = Color.FromArgb(255, 255, 122, 26);
@@ -402,8 +402,17 @@ public class Symbolknopf : Control {
     Graphics g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias;
     g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
     g.Clear(Grund);
-    if (Beschriftung.Length > 0 || Art >= 3) { Zeile(g); return; }
+    if ((Beschriftung.Length > 0 || Art >= 3) && Art != 7) { Zeile(g); return; }
     RectangleF r = new RectangleF(1.5f, 1.5f, Width - 3, Height - 3);
+    if (Art == 7) {
+      // Farbtupfer: gefüllter Kreis, gewählte Farbe mit weißem Ring, Hover hellt die Fläche auf
+      float d = Math.Min(Width, Height) - 14, tx = (Width - d) / 2f, ty = (Height - d) / 2f;
+      if (hover || gedrueckt) using (GraphicsPath p = Rund(r, 8)) using (SolidBrush b = new SolidBrush(Color.FromArgb(gedrueckt ? 56 : 34, 255, 255, 255))) g.FillPath(b, p);
+      using (SolidBrush b = new SolidBrush(Tupfer)) g.FillEllipse(b, tx, ty, d, d);
+      using (Pen pn = new Pen(Color.FromArgb(70, 0, 0, 0), 1f)) g.DrawEllipse(pn, tx, ty, d, d);
+      if (An) using (Pen pn = new Pen(Color.White, 2f)) g.DrawEllipse(pn, tx - 4, ty - 4, d + 8, d + 8);
+      return;
+    }
     Color vorne = Enabled ? Color.FromArgb(255, 236, 236, 240) : Color.FromArgb(255, 92, 92, 98);
     if (An) { using (GraphicsPath p = Rund(r, 8)) using (SolidBrush b = new SolidBrush(Color.FromArgb(110, 255, 122, 26))) g.FillPath(b, p); vorne = Color.White; }
     else if ((hover || gedrueckt) && Enabled) { using (GraphicsPath p = Rund(r, 8)) using (SolidBrush b = new SolidBrush(Color.FromArgb(gedrueckt ? 56 : 34, 255, 255, 255))) g.FillPath(b, p); }
@@ -675,6 +684,13 @@ $bStufe = Symbol '' '' 'Zoomstufe wechseln (1,5× / 2× / 3×)' '' 34 48 -danebe
 $bStift = Symbol 'E70F' 'Stift' 'Frei malen. Rechte Maus = letzten Strich weg, Esc = aus' 'Alt+S'
 $bRechteck = Symbol 'E739' 'Rahmen ziehen' 'Einen Kasten um etwas ziehen' 'Alt+R'
 $bPfeil = Symbol 'E72A' 'Pfeil' 'Einen Pfeil auf etwas ziehen' 'Alt+P'
+$script:farbTupfer = @()
+foreach ($fa in @(@('FF7A1A', 'Orange'), @('FF3B30', 'Rot'), @('FFCC00', 'Gelb'), @('34C759', 'Grün'), @('0A84FF', 'Blau'), @('FFFFFF', 'Weiß'))) {
+  $ft = Symbol '' '' "Farbe für Stift, Rahmen, Pfeil und Maus-Ring: $($fa[1])" '' 32 44 -daneben:($script:farbTupfer.Count -gt 0)
+  $ft.Art = 7; $ft.Tupfer = [System.Drawing.ColorTranslator]::FromHtml('#' + $fa[0]); $ft.Tag = $fa[0]
+  $ft.Add_Click({ param($s) $script:opt.farbe = [string]$s.Tag; OptSpeichern; OptAnzeige })
+  $script:farbTupfer += $ft
+}
 $bLoeschen = Symbol 'E75C' 'Gemaltes löschen' 'Alles Gemalte löschen' 'Alt+L'
 $bMaus = Symbol 'E8B0' 'Maus hervorheben' 'Ring um die Maus und Welle bei jedem Klick' 'Alt+M'
 $bEinrasten = Symbol 'E737' 'Auf Fenster einrasten' 'Rahmen springt nach 3 s auf das Fenster unter der Maus' 'Alt+W'
@@ -805,7 +821,7 @@ function GroesseRad($delta) {
 }
 # ------------------------------------------------ Optionen (einstellungen.json neben dem Skript)
 $optDatei = Join-Path $PSScriptRoot 'einstellungen.json'
-$script:opt = @{ mikro = ''; pcton = $false; kamera = 'aus'; kameraGeraet = ''; fps = 30; sparsam = $false; abdunkeln = $true }
+$script:opt = @{ mikro = ''; pcton = $false; kamera = 'aus'; kameraGeraet = ''; fps = 30; sparsam = $false; abdunkeln = $true; farbe = 'FF7A1A' }
 try {
   if (Test-Path -LiteralPath $optDatei) {
     $j = Get-Content -LiteralPath $optDatei -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -861,6 +877,9 @@ function OptAnzeige {
   $ecke = if ($o.kamera -eq 'links') { 'links' } else { 'rechts' }
   $bKamera.Wert = $(if (KameraAn) { "$(Kurz $o.kameraGeraet), $ecke" } else { 'aus' }); Aktiv $bKamera (KameraAn)
   Aktiv $bPc $o.pcton; Aktiv $bFps ($o.fps -eq 60); Aktiv $bSparsam $o.sparsam; Aktiv $bAbdunkeln $o.abdunkeln
+  try { $fc = [System.Drawing.ColorTranslator]::FromHtml('#' + $o.farbe) } catch { $fc = $orange; $o.farbe = 'FF7A1A' }
+  $ebene.Farbe = $fc; $zeiger.Farbe = $fc
+  foreach ($ft in $script:farbTupfer) { Aktiv $ft ([string]$ft.Tag -eq [string]$o.farbe) }
   KameraVorschau; Abdunkeln
 }
 function Umschalten($k) {
