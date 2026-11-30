@@ -20,7 +20,7 @@ Das Werkzeug ist für Creator gedacht, die Bildschirm-B-Roll filmen und nicht er
 | Aufnehmen / Stopp | **Alt+A** oder roter Knopf, vorher zählt 3-2-1 herunter, die Zeit läuft in der Leiste |
 | Zoom auf die Maus (1,5× / 2× / 3×) | **Alt+Z**, der Zoom gleitet weich mit der Maus |
 | Stift, Rahmen, Pfeil zum Zeigen | **Alt+S**, **Alt+R**, **Alt+P**, Löschen mit **Alt+L** |
-| Farbe für Stift, Rahmen, Pfeil und Maus-Ring | 6 Farbtupfer in der Leiste (Orange, Rot, Gelb, Grün, Blau, Weiß), die Wahl bleibt gespeichert |
+| Farbe für Stift, Rahmen, Pfeil und Maus-Ring | 6 Farbtupfer in der Leiste (Orange, Rot, Gelb, Grün, Blau, Weiß) oder das Farbrad daneben für jede beliebige Farbe (auch per Hex/RGB), die Wahl bleibt gespeichert |
 | Maus hervorheben (Ring + Klick-Welle) | **Alt+M** |
 | Auf ein Fenster einrasten | **Alt+W**, der Rahmen springt nach 3 s auf das Fenster unter der Maus |
 | Mikro, PC-Ton | Zeilen „Mikro“ (Gerät wählen) und „PC-Ton“ (Schalter), beides landet auf einer Tonspur |

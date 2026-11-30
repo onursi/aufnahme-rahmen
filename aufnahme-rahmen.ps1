@@ -2,7 +2,7 @@
 # Formate: 9:16 (TikTok/Shorts/Reels, Video 1080×1920), 16:9 (YouTube, 1920×1080), Frei (Video = Ausschnittgröße).
 # Größe: an Ecken/Kanten des Rahmens ziehen (bei 9:16/16:9 mit festem Seitenverhältnis) oder Mausrad auf der Leiste.
 # Beschriftete Bedienleiste neben dem Rahmen (nie im Video), jede Zeile mit sichtbarem Tastenkürzel: Format,
-# Aufnehmen mit laufender Zeit, Zoom, Stift/Rahmen/Pfeil in 6 wählbaren Farben, Löschen, Maus hervorheben, Einrasten, dazu Mikro, PC-Ton,
+# Aufnehmen mit laufender Zeit, Zoom, Stift/Rahmen/Pfeil in frei wählbarer Farbe, Löschen, Maus hervorheben, Einrasten, dazu Mikro, PC-Ton,
 # Kamera, 60 Bilder/s, Sparsam und Abdunkeln als Schalter. Außerhalb des Rahmens abgedunkelt, 3-2-1 vor der
 # Aufnahme, nach dem Stopp eine Vorschau-Karte mit Standbild, Notiz, Behalten oder Wegwerfen.
 # Zeichnungen und Maus-Kreis sind echte Fenster über dem Bild und landen im Video. Der Zoom wird nach dem Stopp
@@ -295,7 +295,7 @@ public class Rahmenfenster : Form {
 // 4 Abschnitts-Überschrift (nicht klickbar), 5 Schalter (Apple-Kippschalter rechts), 6 Format-Symbol (Seitenverhältnis Form).
 public class Symbolknopf : Control {
   public string Glyph = "", Beschriftung = "", Wert = "", Taste = ""; public bool An = false, Punkt = false, TasteFrei = true, Pfeil = false;
-  public int Art = 0; public float Form = 0; bool hover = false, gedrueckt = false; public Color Tupfer = Color.Empty;
+  public int Art = 0; public float Form = 0; bool hover = false, gedrueckt = false; public Color Tupfer = Color.Empty; public bool Palette = false;
   public Color WertFarbe = Color.Empty;
   public static Color Grund = Color.FromArgb(255, 28, 28, 32);
   public Color Akzent = Color.FromArgb(255, 255, 122, 26);
@@ -408,7 +408,14 @@ public class Symbolknopf : Control {
       // Farbtupfer: gefüllter Kreis, gewählte Farbe mit weißem Ring, Hover hellt die Fläche auf
       float d = Math.Min(Width, Height) - 14, tx = (Width - d) / 2f, ty = (Height - d) / 2f;
       if (hover || gedrueckt) using (GraphicsPath p = Rund(r, 8)) using (SolidBrush b = new SolidBrush(Color.FromArgb(gedrueckt ? 56 : 34, 255, 255, 255))) g.FillPath(b, p);
-      using (SolidBrush b = new SolidBrush(Tupfer)) g.FillEllipse(b, tx, ty, d, d);
+      if (Palette) {
+        // Farbrad: bunte Segmente, in der Mitte die eigene Farbe (falls gewählt)
+        Color[] rad = { Color.FromArgb(255, 255, 59, 48), Color.FromArgb(255, 255, 204, 0), Color.FromArgb(255, 52, 199, 89),
+                        Color.FromArgb(255, 0, 199, 190), Color.FromArgb(255, 10, 132, 255), Color.FromArgb(255, 175, 82, 222) };
+        for (int i = 0; i < rad.Length; i++) using (SolidBrush b = new SolidBrush(rad[i])) g.FillPie(b, tx, ty, d, d, i * 60 - 90, 60);
+        float m = d * 0.42f;
+        using (SolidBrush b = new SolidBrush(Tupfer.IsEmpty ? Grund : Tupfer)) g.FillEllipse(b, tx + (d - m) / 2, ty + (d - m) / 2, m, m);
+      } else using (SolidBrush b = new SolidBrush(Tupfer)) g.FillEllipse(b, tx, ty, d, d);
       using (Pen pn = new Pen(Color.FromArgb(70, 0, 0, 0), 1f)) g.DrawEllipse(pn, tx, ty, d, d);
       if (An) using (Pen pn = new Pen(Color.White, 2f)) g.DrawEllipse(pn, tx - 4, ty - 4, d + 8, d + 8);
       return;
@@ -685,12 +692,23 @@ $bStift = Symbol 'E70F' 'Stift' 'Frei malen. Rechte Maus = letzten Strich weg, E
 $bRechteck = Symbol 'E739' 'Rahmen ziehen' 'Einen Kasten um etwas ziehen' 'Alt+R'
 $bPfeil = Symbol 'E72A' 'Pfeil' 'Einen Pfeil auf etwas ziehen' 'Alt+P'
 $script:farbTupfer = @()
+$script:farbenFest = 'FF7A1A', 'FF3B30', 'FFCC00', '34C759', '0A84FF', 'FFFFFF'
 foreach ($fa in @(@('FF7A1A', 'Orange'), @('FF3B30', 'Rot'), @('FFCC00', 'Gelb'), @('34C759', 'Grün'), @('0A84FF', 'Blau'), @('FFFFFF', 'Weiß'))) {
-  $ft = Symbol '' '' "Farbe für Stift, Rahmen, Pfeil und Maus-Ring: $($fa[1])" '' 32 44 -daneben:($script:farbTupfer.Count -gt 0)
+  $ft = Symbol '' '' "Farbe für Stift, Rahmen, Pfeil und Maus-Ring: $($fa[1])" '' 32 36 -daneben:($script:farbTupfer.Count -gt 0)
   $ft.Art = 7; $ft.Tupfer = [System.Drawing.ColorTranslator]::FromHtml('#' + $fa[0]); $ft.Tag = $fa[0]
   $ft.Add_Click({ param($s) $script:opt.farbe = [string]$s.Tag; OptSpeichern; OptAnzeige })
   $script:farbTupfer += $ft
 }
+# Siebter Tupfer: Farbrad öffnet die Windows-Farbauswahl, dort lässt sich jede Farbe exakt wählen (auch per Hex/RGB)
+$bPalette = Symbol '' '' 'Eigene Farbe wählen (ganze Farbpalette)' '' 32 36 -daneben; $bPalette.Art = 7; $bPalette.Palette = $true
+$bPalette.Add_Click({
+  $dlg = New-Object System.Windows.Forms.ColorDialog; $dlg.FullOpen = $true; $dlg.AnyColor = $true
+  try { $dlg.Color = [System.Drawing.ColorTranslator]::FromHtml('#' + $script:opt.farbe) } catch {}
+  if ($dlg.ShowDialog($leiste) -eq 'OK') {
+    $script:opt.farbe = '{0:X2}{1:X2}{2:X2}' -f $dlg.Color.R, $dlg.Color.G, $dlg.Color.B; OptSpeichern; OptAnzeige
+  }
+  $dlg.Dispose()
+})
 $bLoeschen = Symbol 'E75C' 'Gemaltes löschen' 'Alles Gemalte löschen' 'Alt+L'
 $bMaus = Symbol 'E8B0' 'Maus hervorheben' 'Ring um die Maus und Welle bei jedem Klick' 'Alt+M'
 $bEinrasten = Symbol 'E737' 'Auf Fenster einrasten' 'Rahmen springt nach 3 s auf das Fenster unter der Maus' 'Alt+W'
@@ -880,6 +898,8 @@ function OptAnzeige {
   try { $fc = [System.Drawing.ColorTranslator]::FromHtml('#' + $o.farbe) } catch { $fc = $orange; $o.farbe = 'FF7A1A' }
   $ebene.Farbe = $fc; $zeiger.Farbe = $fc
   foreach ($ft in $script:farbTupfer) { Aktiv $ft ([string]$ft.Tag -eq [string]$o.farbe) }
+  $eigen = $script:farbenFest -notcontains ([string]$o.farbe).ToUpper()
+  $bPalette.Tupfer = $(if ($eigen) { $fc } else { [System.Drawing.Color]::Empty }); Aktiv $bPalette $eigen
   KameraVorschau; Abdunkeln
 }
 function Umschalten($k) {
