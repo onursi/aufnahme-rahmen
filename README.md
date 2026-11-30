@@ -6,6 +6,8 @@ Ein orangefarbener Rahmen auf deinem Bildschirm, mit dem du **genau den Ausschni
 - **16:9** für YouTube (Video 1920 × 1080)
 - **Frei** für einen beliebigen Ausschnitt
 
+![Aufnahme-Rahmen in Aktion: Maus über der Leiste, dann mit dem Stift etwas einkreisen](bilder/demo.gif)
+
 Das Werkzeug ist für Creator gedacht, die Bildschirm-B-Roll filmen und nicht erst OBS einrichten oder hinterher im Schnittprogramm zuschneiden wollen. Es ist eine einzige PowerShell-Datei. Du brauchst nur Windows und ffmpeg und musst nichts installieren.
 
 *English summary: a single-file Windows screen recorder that shows an orange frame for exactly the area you record (9:16, 16:9 or free). It adds zoom-to-mouse, drawing tools, mic and system audio, a webcam corner and 60 fps. Requires only Windows PowerShell 5.1 and ffmpeg. The UI is in German.*
@@ -28,6 +30,8 @@ Das Werkzeug ist für Creator gedacht, die Bildschirm-B-Roll filmen und nicht er
 | Nach dem Stopp | Vorschau-Karte unten rechts: Standbild, Länge, Notiz, „Behalten“ oder „Wegwerfen“ |
 
 Die Bedienung sitzt in einer dunklen Leiste neben dem Rahmen. Jede Zeile ist beschriftet und zeigt ihr Tastenkürzel, damit man auch unter Zeitdruck sofort den richtigen Knopf findet. Außerhalb des Rahmens wird der Bildschirm leicht abgedunkelt, damit man sieht, was ins Video kommt. Rahmen und Leiste erscheinen **nie** im Video. Gemaltes und der Maus-Ring erscheinen dagegen schon. Die Einstellungen bleiben in `einstellungen.json` neben dem Skript gespeichert.
+
+![Die Leiste neben dem Rahmen: Format, Aufnehmen, Zeigen-Werkzeuge mit Tastenkürzeln, Ton und Bild als Schalter](bilder/leiste.png)
 
 ## So funktioniert es
 
